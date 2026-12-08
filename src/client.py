@@ -1,17 +1,21 @@
 """HTTP-клиент: XML, Basic-авторизация и девять методов таблицы 14."""
 
+import asyncio
 import base64
 import time
+from collections.abc import Callable
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from src.config import Settings
+from src.events import event_media_type, events_path, read_events
 from src.schema import Record
 from src.xml_codec import decode_response, encode_request
 
 
 poll_interval = 0.2
+event_timeout = 90.0
 
 
 class ApiError(RuntimeError):
@@ -85,6 +89,43 @@ class ApiClient:
         return self.request(
             "POST", "/api/insert-command", encode_request(data),
         )
+
+    async def command_execute(
+        self, data: Record, timeout: float = event_timeout,
+        on_status: Callable[[Record], None] | None = None,
+    ) -> Record:
+        """Поставить задачу и асинхронно дождаться результата через SSE."""
+        async with asyncio.timeout(timeout):
+            command = await asyncio.to_thread(self.command_insert, data)
+            return await asyncio.to_thread(
+                self._wait_for_event, command["id"], timeout, on_status,
+            )
+
+    def _wait_for_event(
+        self, command_id: int, timeout: float,
+        on_status: Callable[[Record], None] | None,
+    ) -> Record:
+        """Держать одно HTTP-соединение до получения события result."""
+        deadline = time.monotonic() + timeout
+        url = self.base_url + events_path + str(command_id)
+        request = Request(url, headers={
+            "Authorization": self.authorization, "Accept": event_media_type,
+        })
+        try:
+            with urlopen(request, timeout=min(timeout, self.timeout)) as reply:
+                if reply.headers.get_content_type() != event_media_type:
+                    raise ApiError(reply.status, "Ожидался поток SSE")
+                for event, data in read_events(reply, deadline):
+                    if event == "status" and on_status is not None:
+                        on_status(data)
+                    if event == "result":
+                        return data
+        except HTTPError as error:
+            with error:
+                body = decode_response(error.read())
+                message = body.get("error", str(error))
+                raise ApiError(error.code, message) from error
+        raise ValueError("Поток SSE закрыт без результата")
 
     def command_query(
         self, participant: int, filters: Record | None = None,

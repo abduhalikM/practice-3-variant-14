@@ -1,6 +1,7 @@
 """Показать три задачи через HTTP и сохранить полученные QR-коды."""
 
 import argparse
+import asyncio
 from pathlib import Path
 
 from src.client import ApiClient, configured_client
@@ -10,6 +11,7 @@ from src.schema import Record
 
 examples = ("MIREA 2026", "https://www.mirea.ru", "Пример QR на кириллице")
 stage_one = 1
+stage_two = 2
 output = Path("output")
 
 
@@ -32,6 +34,22 @@ def run_stage_one(client: ApiClient, commands: list[Record]) -> list[Record]:
     return [client.wait_for_reply(command_id) for command_id in accepted]
 
 
+def show_status(data: Record) -> None:
+    """Показать полученное SSE-событие о состоянии команды."""
+    print(f"SSE command={data['command']} status={data['status']}", flush=True)
+
+
+async def run_stage_two(
+    client: ApiClient, commands: list[Record],
+) -> list[Record]:
+    """Асинхронно ждать результаты трёх команд по SSE."""
+    jobs = [
+        client.command_execute(data, on_status=show_status)
+        for data in commands
+    ]
+    return await asyncio.gather(*jobs)
+
+
 def save_results(stage: int, replies: list[Record]) -> None:
     """Показать статус каждой задачи и записать успешные SVG."""
     output.mkdir(exist_ok=True)
@@ -48,10 +66,10 @@ def save_results(stage: int, replies: list[Record]) -> None:
 
 
 def main() -> None:
-    """Запустить демонстрацию очереди."""
+    """Запустить демонстрацию очереди или асинхронного клиента."""
     parser = argparse.ArgumentParser(description="Демонстрация практической 3")
     parser.add_argument("--config", default="config.ini")
-    parser.add_argument("--stage", type=int, choices=(stage_one,),
+    parser.add_argument("--stage", type=int, choices=(stage_one, stage_two),
                         default=stage_one)
     args = parser.parse_args()
     client = configured_client(load_settings(args.config))
@@ -59,7 +77,10 @@ def main() -> None:
         "ip": "127.0.0.1", "locale": "ru-RU", "user_agent": "Practice3",
     })
     commands = example_commands(participant["id"])
-    replies = run_stage_one(client, commands)
+    if args.stage == stage_one:
+        replies = run_stage_one(client, commands)
+    else:
+        replies = asyncio.run(run_stage_two(client, commands))
     save_results(args.stage, replies)
 
 

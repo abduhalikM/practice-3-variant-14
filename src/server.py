@@ -10,8 +10,10 @@ from bottle import Bottle
 
 from src.api import ApiHandlers
 from src.config import Settings, load_settings, positive_seconds
+from src.events import events_path
 from src.security import http_error, protect
 from src.sqlite_store import SqliteStorage
+from src.sse import CommandEvents
 from src.worker import run_worker
 
 
@@ -33,13 +35,15 @@ class QuietHandler(WSGIRequestHandler):
 
 
 def create_application(
-    storage: SqliteStorage, settings: Settings,
+    storage: SqliteStorage, settings: Settings, stop: object,
 ) -> Bottle:
-    """Зарегистрировать XML-маршруты HTTP API."""
+    """Зарегистрировать XML-маршруты и маршрут потока статусов."""
     handlers = ApiHandlers(storage)
     app = Bottle()
     for method, path, callback in handlers.routes():
         app.route(path, method=method, callback=protect(callback, settings))
+    events = CommandEvents(storage, settings, stop)
+    app.get(events_path + "<command_id:int>", callback=events.open)
     for status in (404, 405, 500):
         app.error(status)(http_error)
     return app
@@ -53,7 +57,7 @@ def serve(settings: Settings, interval: float) -> None:
         target=run_worker, args=(settings, interval, stop), name="qr-worker",
     )
     try:
-        app = create_application(storage, settings)
+        app = create_application(storage, settings, stop)
         with make_server(settings.host, settings.port, app,
                          ThreadedServer, QuietHandler) as server:
             address = f"{settings.host}:{server.server_port}"

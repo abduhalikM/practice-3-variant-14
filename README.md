@@ -22,6 +22,16 @@ HTTP API на Bottle принимает задачи на генерацию QR-
 Покажи `ACCEPTED` во втором терминале, разные PID у `QUEUED` и `RUNNING`
 в первом и три файла `stage-1-*.svg` в папке `output`.
 
+## Этап 2 — клиент с SSE
+
+С тем же сервером во втором терминале запусти клиент с SSE.
+
+```powershell
+.venv\Scripts\python.exe -B -m src.demo --stage 2
+```
+
+Покажи строки `SSE ... status=...` и три файла `stage-2-*.svg` в `output`.
+
 ## Настройка и проверка
 
 Для первого запуска нужен Python 3.11 или новее.
