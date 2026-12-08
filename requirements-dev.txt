@@ -1,0 +1,4 @@
+-r requirements.txt
+flake8==7.3.0
+flake8-docstrings==1.7.0
+pep8-naming==0.15.1
